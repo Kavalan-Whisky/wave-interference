@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>波動干涉 Wave Interference</title>
+<meta name="description" content="漣漪水槽模擬：二維波動方程有限差分、雙波源干涉、單/雙狹縫繞射、吸收邊界與探針波形。">
+<style>
+:root{--bg:#081018;--card:#101a26;--card2:#182636;--text:#e6f0f8;--muted:#93a9bd;--accent:#38bdf8;--accent2:#fbbf24;--border:#22384e;--radius:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;line-height:1.55}
+.wrap{max-width:920px;margin:0 auto;padding:16px 14px 40px}
+header h1{font-size:clamp(24px,6vw,36px);margin:6px 0 2px}
+header .sub{color:var(--muted);margin:0 0 14px;font-size:15px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:14px}
+.stage{padding:10px}
+canvas#sim{display:block;width:100%;height:auto;aspect-ratio:4/3;background:#0a0f1a;border-radius:10px;touch-action:none;cursor:grab}
+canvas#probe-graph{display:block;width:100%;height:92px;background:#0a1420;border:1px solid var(--border);border-radius:10px;margin-top:10px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 18px;color:var(--muted);font-size:13px;margin-top:10px}
+.stats b{color:var(--text);font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:12px}
+.row:first-child{margin-top:0}
+.row label{font-size:14px;color:var(--muted);display:flex;align-items:center;gap:8px}
+input[type=range]{accent-color:var(--accent);width:124px;height:32px}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+.val{color:var(--text);font-variant-numeric:tabular-nums;min-width:3ch}
+.btn{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 15px;font-size:15px;cursor:pointer;min-height:44px}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--accent);color:#04222f;border-color:var(--accent);font-weight:700}
+.btn[aria-pressed="true"]{border-color:var(--accent2);color:var(--accent2)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;flex-wrap:wrap}
+.seg button{background:var(--card2);color:var(--muted);border:0;padding:10px 13px;font-size:14px;cursor:pointer;min-height:44px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#04222f;font-weight:700}
+h2{font-size:18px;margin:2px 0 8px}
+ul{margin:6px 0;padding-left:20px;color:var(--muted);font-size:14px}
+ul b{color:var(--text)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;margin-right:5px}
+footer{color:var(--muted);font-size:12.5px;border-top:1px solid var(--border);padding-top:14px}
+.fallback{color:#fda4af;font-size:14px}
+@media (max-width:520px){input[type=range]{width:98px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>波動干涉</h1>
+<p class="sub">Wave Interference — 漣漪水槽。拖曳波源與探針，調整波長、相位與狹縫，觀察干涉與繞射圖樣。</p>
+</header>
+
+<section class="card stage" aria-label="模擬畫布">
+<canvas id="sim" width="880" height="660"></canvas>
+<p class="fallback" id="fallback" hidden>您的瀏覽器無法建立 Canvas 2D 繪圖環境，模擬仍可在背景運算，但無法顯示畫面。請改用較新的瀏覽器。</p>
+<div class="legend">
+<span><span class="dot" style="background:#fbbf24"></span>波源 1</span>
+<span><span class="dot" style="background:#f472b6"></span>波源 2</span>
+<span><span class="dot" style="background:#34d399"></span>探針（可拖曳）</span>
+<span>亮色＝波峰，藍色＝波谷</span>
+</div>
+<canvas id="probe-graph" width="880" height="184" aria-label="探針振盪波形"></canvas>
+<div class="stats">
+<span>探針位移 <b id="stat-probe">0.00</b></span>
+<span>波長 λ <b id="stat-lambda">18 格</b></span>
+<span>頻率 f <b id="stat-freq">1.67 Hz</b></span>
+<span>場能量 <b id="stat-energy">0</b></span>
+<span>FPS <b id="stat-fps">–</b></span>
+</div>
+</section>
+
+<section class="card" aria-label="預設與控制">
+<h2>預設實驗</h2>
+<div class="row" id="presets">
+<button type="button" class="btn" data-preset="double-source">雙源干涉</button>
+<button type="button" class="btn" data-preset="single-slit">單狹縫繞射</button>
+<button type="button" class="btn" data-preset="double-slit">雙狹縫干涉</button>
+</div>
+<div class="row">
+<label>波長 λ <input type="range" id="wavelength" min="8" max="40" step="1" value="18"><span class="val" id="wavelength-val">18</span></label>
+<label>頻率 f <input type="range" id="frequency" min="0.75" max="3.75" step="0.05" value="1.67"><span class="val" id="frequency-val">1.67</span></label>
+<label>振幅 <input type="range" id="amplitude" min="0.2" max="2" step="0.1" value="1"><span class="val" id="amplitude-val">1.0</span></label>
+</div>
+<div class="row">
+<label>相位差 <input type="range" id="phase" min="0" max="360" step="5" value="0"><span class="val" id="phase-val">0°</span></label>
+<label>阻尼 <input type="range" id="damping" min="0" max="100" step="5" value="10"><span class="val" id="damping-val">10%</span></label>
+<label>速度 <input type="range" id="speed" min="1" max="6" step="1" value="3"><span class="val" id="speed-val">3×</span></label>
+<label><input type="checkbox" id="source2-on" checked> 啟用波源 2</label>
+</div>
+<div class="row">
+<span style="color:var(--muted);font-size:14px">障礙牆</span>
+<span class="seg" id="barrier-seg" role="group" aria-label="障礙牆模式">
+<button type="button" data-mode="none" aria-pressed="true">無</button>
+<button type="button" data-mode="single" aria-pressed="false">單狹縫</button>
+<button type="button" data-mode="double" aria-pressed="false">雙狹縫</button>
+<button type="button" data-mode="wall" aria-pressed="false">全牆</button>
+</span>
+</div>
+<div class="row">
+<label>狹縫寬度 <input type="range" id="slit-width" min="2" max="30" step="1" value="10"><span class="val" id="slit-width-val">10</span></label>
+<label>狹縫間距 <input type="range" id="slit-sep" min="12" max="70" step="2" value="36"><span class="val" id="slit-sep-val">36</span></label>
+<label>牆位置 <input type="range" id="barrier-x" min="50" max="130" step="1" value="85"><span class="val" id="barrier-x-val">85</span></label>
+</div>
+<div class="row">
+<button type="button" class="btn primary" id="btn-pause">暫停</button>
+<button type="button" class="btn" id="btn-reset">清除波紋</button>
+</div>
+</section>
+
+<section class="card" aria-label="物理說明">
+<h2>物理模型</h2>
+<ul>
+<li><b>波動方程</b>：∂²u/∂t² = c²∇²u，以有限差分在 160×120 網格上積分；Courant 數 c·Δt/Δx = 0.5，滿足穩定條件。</li>
+<li><b>波速固定</b>：介質波速 c 不變，故 λ = c/f——調整波長與頻率是同一件事的兩面，滑桿會互相連動。</li>
+<li><b>干涉</b>：兩波源相位差 180° 時，中垂線上波峰遇波谷而相消；相位相同則加強。</li>
+<li><b>繞射</b>：狹縫越窄，波通過後擴散得越開；雙狹縫則在繞射包絡內出現干涉條紋。</li>
+<li><b>吸收邊界</b>：邊緣 14 格設有漸增阻尼層（海綿層），吸收外行波、減少反射干擾。</li>
+</ul>
+</section>
+
+<footer>
+<p>免責聲明：本站為非營利、教育與娛樂用途的互動模擬。模型為線性波動方程的簡化近似，忽略色散、非線性與真實水面張力等效應，數值單位為任意格點單位，不代表真實水槽或聲學/光學實驗的精確結果。所有運算皆在本機瀏覽器完成，不蒐集任何個人資料。</p>
+</footer>
+</div>
+
+<script>
+(function(){
+'use strict';
+/* ================= 波動方程核心 =================
+   u_next = 2u - u_prev + (c dt/dx)^2 * 拉普拉斯(u)
+   Courant 數 0.5（係數 0.25 <= 0.5，二維穩定上限）。
+   邊界海綿層：邊緣阻尼遮罩吸收外行波。
+   障礙牆：Dirichlet 條件 u=0。 */
+var W=160,H=120,N=W*H;
+var COURANT=0.5,COEFF=COURANT*COURANT;
+var u=new Float32Array(N),uPrev=new Float32Array(N),uNext=new Float32Array(N);
+var barrierMask=new Uint8Array(N);
+var dampMask=new Float32Array(N);
+(function buildDamp(){
+ var EDGE=14;
+ for(var y=0;y<H;y++)for(var x=0;x<W;x++){
+  var d=Math.min(x,y,W-1-x,H-1-y);
+  var f=1;
+  if(d<EDGE){var t=1-d/EDGE;f=1-0.09*t*t;}
+  dampMask[y*W+x]=f;
+ }
+})();
+var state={t:0,paused:false,speed:3,wavelength:18,amplitude:1,
+           phaseDeg:0,damping:0.998,preset:'double-source'};
+function omega(){return 2*Math.PI*COURANT/state.wavelength;} /* rad/step */
+function frequencyHz(){return 60*COURANT/state.wavelength;}   /* 以每秒 60 步換算 */
+var sources=[{x:45,y:42,on:true},{x:45,y:78,on:true}];
+var barrier={mode:'none',x:85,slitWidth:10,slitSep:36};
+var probe={x:120,y:60};
+var probeHistory=[];
+
+function rebuildBarrier(){
+ barrierMask.fill(0);
+ if(barrier.mode==='none')return;
+ var cy=H/2,hw=barrier.slitWidth/2;
+ for(var y=0;y<H;y++){
+  var open=false;
+  if(barrier.mode==='single')open=Math.abs(y-cy+0.5)<=hw;
+  else if(barrier.mode==='double')
+   open=Math.abs(y-(cy-barrier.slitSep/2)+0.5)<=hw||
+        Math.abs(y-(cy+barrier.slitSep/2)+0.5)<=hw;
+  if(!open){
+   barrierMask[y*W+barrier.x]=1;
+   if(barrier.x+1<W)barrierMask[y*W+barrier.x+1]=1;
+  }
+ }
+}
+function resetField(){
+ u.fill(0);uPrev.fill(0);uNext.fill(0);
+ state.t=0;probeHistory.length=0;
+}
+function stepOnce(){
+ var w=omega(),A=state.amplitude,gd=state.damping;
+ for(var y=1;y<H-1;y++){
+  var row=y*W;
+  for(var x=1;x<W-1;x++){
+   var i=row+x;
+   if(barrierMask[i]){uNext[i]=0;continue;}
+   var lap=u[i-1]+u[i+1]+u[i-W]+u[i+W]-4*u[i];
+   uNext[i]=(2*u[i]-uPrev[i]+COEFF*lap)*dampMask[i]*gd;
+  }
+ }
+ /* 邊界列/行歸零（海綿層內側仍參與運算） */
+ for(var x2=0;x2<W;x2++){uNext[x2]=0;uNext[(H-1)*W+x2]=0;}
+ for(var y2=0;y2<H;y2++){uNext[y2*W]=0;uNext[y2*W+W-1]=0;}
+ /* 波源：軟性注入，朝目標正弦值鬆弛，避免硬源反射 */
+ for(var s=0;s<sources.length;s++){
+  var src=sources[s];if(!src.on)continue;
+  var phase=s===0?0:state.phaseDeg*Math.PI/180;
+  var target=A*Math.sin(w*state.t+phase);
+  var cx=Math.round(src.x),cy=Math.round(src.y);
+  for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){
+   var px=cx+dx,py=cy+dy;
+   if(px<1||px>=W-1||py<1||py>=H-1)continue;
+   var i2=py*W+px;if(barrierMask[i2])continue;
+   var weight=(dx===0&&dy===0)?0.65:0.28;
+   uNext[i2]+=(target-uNext[i2])*weight;
+  }
+ }
+ /* 輪替緩衝 */
+ var tmp=uPrev;uPrev=u;u=uNext;uNext=tmp;
+ state.t++;
+ probeHistory.push(u[Math.round(probe.y)*W+Math.round(probe.x)]);
+ if(probeHistory.length>300)probeHistory.splice(0,probeHistory.length-300);
+}
+function step(n){n=n==null?1:n;for(var k=0;k<n;k++)stepOnce();}
+function energy(){var e=0;for(var i=0;i<N;i++)e+=u[i]*u[i];return e;}
+function regionEnergy(x0,x1){var e=0;
+ for(var y=0;y<H;y++)for(var x=x0;x<=x1&&x<W;x++){var v=u[y*W+x];e+=v*v;}
+ return e;}
+function regionMaxAbs(x0,x1){var m=0;
+ for(var y=0;y<H;y++)for(var x=x0;x<=x1&&x<W;x++){
+  var v=Math.abs(u[y*W+x]);if(v>m)m=v;}
+ return m;}
+function maxAbs(){return regionMaxAbs(0,W-1);}
+function getU(x,y){return u[y*W+x];}
+
+/* ================= 預設 ================= */
+function loadPreset(name){
+ state.preset=name;
+ if(name==='double-source'){
+  barrier.mode='none';
+  sources[0]={x:45,y:42,on:true};sources[1]={x:45,y:78,on:true};
+  state.wavelength=18;state.phaseDeg=0;probe={x:120,y:60};
+ }else if(name==='single-slit'){
+  barrier.mode='single';barrier.x=85;barrier.slitWidth=12;
+  sources[0]={x:35,y:60,on:true};sources[1].on=false;
+  state.wavelength=16;state.phaseDeg=0;probe={x:130,y:60};
+ }else if(name==='double-slit'){
+  barrier.mode='double';barrier.x=85;barrier.slitWidth=8;barrier.slitSep=36;
+  sources[0]={x:35,y:60,on:true};sources[1].on=false;
+  state.wavelength=16;state.phaseDeg=0;probe={x:130,y:60};
+ }
+ rebuildBarrier();resetField();syncControls();
+}
+
+/* ================= 渲染 ================= */
+var canvas=document.getElementById('sim');
+var ctx=null;try{ctx=canvas.getContext('2d');}catch(e){ctx=null;}
+if(!ctx)document.getElementById('fallback').hidden=false;
+var off=document.createElement('canvas');off.width=W;off.height=H;
+var offCtx=null;try{offCtx=off.getContext('2d');}catch(e){offCtx=null;}
+var img=offCtx&&offCtx.createImageData?offCtx.createImageData(W,H):null;
+var graph=document.getElementById('probe-graph');
+var gtx=null;try{gtx=graph.getContext('2d');}catch(e){gtx=null;}
+/* 發散色表：波谷藍 -> 靜止深色 -> 波峰琥珀/白 */
+var LUT=new Uint8Array(512*3);
+(function buildLUT(){
+ function lerp(a,b,t){return a+(b-a)*t;}
+ for(var i=0;i<512;i++){
+  var v=i/511*2-1,r,g,b; /* v in [-1,1] */
+  if(v>=0){var t=Math.min(1,v);
+   if(t<0.6){var k=t/0.6;r=lerp(10,251,k);g=lerp(15,191,k);b=lerp(26,36,k);}
+   else{var k2=(t-0.6)/0.4;r=lerp(251,255,k2);g=lerp(191,255,k2);b=lerp(36,240,k2);}
+  }else{var t2=Math.min(1,-v);
+   if(t2<0.6){var k3=t2/0.6;r=lerp(10,37,k3);g=lerp(15,99,k3);b=lerp(26,235,k3);}
+   else{var k4=(t2-0.6)/0.4;r=lerp(37,165,k4);g=lerp(99,243,k4);b=lerp(235,252,k4);}
+  }
+  LUT[i*3]=r;LUT[i*3+1]=g;LUT[i*3+2]=b;
+ }
+})();
+var view={w:880,h:660};
+function resize(){
+ var cw=canvas.clientWidth||880;
+ var dpr=Math.min(2,window.devicePixelRatio||1);
+ var ch=canvas.clientHeight||Math.round(cw*0.75);
+ canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr);
+ view.w=canvas.width;view.h=canvas.height;
+ var gw=graph.clientWidth||880;
+ graph.width=Math.round(gw*dpr);graph.height=Math.round(92*dpr);
+}
+function render(){
+ if(!ctx||!offCtx||!img)return;
+ var d=img.data,scale=1/(state.amplitude*1.15);
+ for(var i=0;i<N;i++){
+  var o=i*4;
+  if(barrierMask[i]){d[o]=148;d[o+1]=163;d[o+2]=184;d[o+3]=255;continue;}
+  var v=u[i]*scale;if(v>1)v=1;else if(v<-1)v=-1;
+  var li=((v*0.5+0.5)*511)|0;
+  d[o]=LUT[li*3];d[o+1]=LUT[li*3+1];d[o+2]=LUT[li*3+2];d[o+3]=255;
+ }
+ offCtx.putImageData(img,0,0);
+ ctx.imageSmoothingEnabled=true;
+ ctx.drawImage(off,0,0,view.w,view.h);
+ /* 標記波源與探針 */
+ function marker(gx,gy,color,label){
+  var px=(gx+0.5)/W*view.w,py=(gy+0.5)/H*view.h;
+  var r=Math.max(6,view.w/W*1.6);
+  ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);
+  ctx.fillStyle=color;ctx.fill();
+  ctx.lineWidth=2;ctx.strokeStyle='rgba(255,255,255,.9)';ctx.stroke();
+  ctx.fillStyle='#0a1420';ctx.font='bold '+Math.round(r*1.15)+'px system-ui';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(label,px,py+0.5);
+ }
+ if(sources[0].on)marker(sources[0].x,sources[0].y,'#fbbf24','1');
+ if(sources[1].on)marker(sources[1].x,sources[1].y,'#f472b6','2');
+ marker(probe.x,probe.y,'#34d399','P');
+}
+function renderGraph(){
+ if(!gtx)return;
+ var w=graph.width,h=graph.height,mid=h/2;
+ gtx.fillStyle='#0a1420';gtx.fillRect(0,0,w,h);
+ gtx.strokeStyle='rgba(147,169,189,.35)';gtx.lineWidth=1;
+ gtx.beginPath();gtx.moveTo(0,mid);gtx.lineTo(w,mid);gtx.stroke();
+ var hist=probeHistory;if(hist.length<2)return;
+ var amp=Math.max(0.2,state.amplitude)*1.1;
+ gtx.strokeStyle='#34d399';gtx.lineWidth=Math.max(1.5,h/60);
+ gtx.beginPath();
+ for(var i=0;i<hist.length;i++){
+  var x=i/299*w,y=mid-(hist[i]/amp)*(mid-4);
+  if(i===0)gtx.moveTo(x,y);else gtx.lineTo(x,y);
+ }
+ gtx.stroke();
+ gtx.fillStyle='#93a9bd';gtx.font=Math.round(h*0.13)+'px system-ui';
+ gtx.textAlign='left';gtx.textBaseline='top';
+ gtx.fillText('探針振盪',8,6);
+}
+
+/* ================= 控制項 ================= */
+var els={};
+['wavelength','frequency','amplitude','phase','damping','speed',
+ 'slit-width','slit-sep','barrier-x','source2-on'].forEach(function(id){
+ els[id]=document.getElementById(id);});
+function setVal(id,txt){document.getElementById(id).textContent=txt;}
+function syncControls(){
+ els['wavelength'].value=state.wavelength;
+ setVal('wavelength-val',Math.round(state.wavelength));
+ els['frequency'].value=frequencyHz().toFixed(2);
+ setVal('frequency-val',frequencyHz().toFixed(2));
+ els['amplitude'].value=state.amplitude;
+ setVal('amplitude-val',state.amplitude.toFixed(1));
+ els['phase'].value=state.phaseDeg;
+ setVal('phase-val',state.phaseDeg+'°');
+ els['slit-width'].value=barrier.slitWidth;
+ setVal('slit-width-val',barrier.slitWidth);
+ els['slit-sep'].value=barrier.slitSep;
+ setVal('slit-sep-val',barrier.slitSep);
+ els['barrier-x'].value=barrier.x;
+ setVal('barrier-x-val',barrier.x);
+ els['source2-on'].checked=!!sources[1].on;
+ setVal('stat-lambda',Math.round(state.wavelength)+' 格');
+ setVal('stat-freq',frequencyHz().toFixed(2)+' Hz');
+ Array.prototype.forEach.call(
+  document.querySelectorAll('#barrier-seg button'),function(b){
+   b.setAttribute('aria-pressed',b.dataset.mode===barrier.mode?'true':'false');});
+ Array.prototype.forEach.call(
+  document.querySelectorAll('#presets .btn'),function(b){
+   b.setAttribute('aria-pressed',b.dataset.preset===state.preset?'true':'false');});
+}
+els['wavelength'].addEventListener('input',function(){
+ state.wavelength=+els['wavelength'].value;syncControls();});
+els['frequency'].addEventListener('input',function(){
+ var f=+els['frequency'].value;
+ state.wavelength=Math.min(40,Math.max(8,60*COURANT/f));syncControls();});
+els['amplitude'].addEventListener('input',function(){
+ state.amplitude=+els['amplitude'].value;syncControls();});
+els['phase'].addEventListener('input',function(){
+ state.phaseDeg=+els['phase'].value;syncControls();});
+els['damping'].addEventListener('input',function(){
+ var v=+els['damping'].value;
+ state.damping=1-(v/100)*0.02;
+ setVal('damping-val',v+'%');});
+els['speed'].addEventListener('input',function(){
+ state.speed=+els['speed'].value;setVal('speed-val',state.speed+'×');});
+els['source2-on'].addEventListener('change',function(){
+ sources[1].on=els['source2-on'].checked;render();});
+els['slit-width'].addEventListener('input',function(){
+ barrier.slitWidth=+els['slit-width'].value;rebuildBarrier();syncControls();render();});
+els['slit-sep'].addEventListener('input',function(){
+ barrier.slitSep=+els['slit-sep'].value;rebuildBarrier();syncControls();render();});
+els['barrier-x'].addEventListener('input',function(){
+ barrier.x=+els['barrier-x'].value;rebuildBarrier();syncControls();render();});
+document.getElementById('barrier-seg').addEventListener('click',function(e){
+ var b=e.target.closest?e.target.closest('button'):null;if(!b)return;
+ barrier.mode=b.dataset.mode;rebuildBarrier();syncControls();render();});
+Array.prototype.forEach.call(document.querySelectorAll('#presets .btn'),function(b){
+ b.addEventListener('click',function(){loadPreset(b.dataset.preset);render();renderGraph();});});
+var pauseBtn=document.getElementById('btn-pause');
+function setPaused(p){state.paused=p;pauseBtn.textContent=p?'繼續':'暫停';}
+pauseBtn.addEventListener('click',function(){setPaused(!state.paused);});
+document.getElementById('btn-reset').addEventListener('click',function(){
+ resetField();render();renderGraph();});
+
+/* 拖曳波源 / 探針 / 障礙牆 */
+var dragTarget=null;
+function gridPos(e){
+ var r=canvas.getBoundingClientRect();
+ if(!r.width||!r.height)return null;
+ return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};
+}
+canvas.addEventListener('pointerdown',function(e){
+ var p=gridPos(e);if(!p)return;
+ function dist(a){return Math.hypot(a.x-p.x,a.y-p.y);}
+ if(dist(probe)<8)dragTarget='probe';
+ else if(sources[0].on&&dist(sources[0])<8)dragTarget='s0';
+ else if(sources[1].on&&dist(sources[1])<8)dragTarget='s1';
+ else if(barrier.mode!=='none'&&Math.abs(p.x-barrier.x)<5)dragTarget='barrier';
+ else{ /* 點空白處：把探針移過去 */
+  probe.x=Math.min(W-2,Math.max(1,p.x));probe.y=Math.min(H-2,Math.max(1,p.y));
+  dragTarget='probe';probeHistory.length=0;
+ }
+ if(canvas.setPointerCapture)try{canvas.setPointerCapture(e.pointerId);}catch(err){}
+ render();e.preventDefault();
+});
+canvas.addEventListener('pointermove',function(e){
+ if(!dragTarget)return;
+ var p=gridPos(e);if(!p)return;
+ var cx=Math.min(W-2,Math.max(1,p.x)),cy=Math.min(H-2,Math.max(1,p.y));
+ if(dragTarget==='probe'){probe.x=cx;probe.y=cy;}
+ else if(dragTarget==='s0'){sources[0].x=cx;sources[0].y=cy;}
+ else if(dragTarget==='s1'){sources[1].x=cx;sources[1].y=cy;}
+ else if(dragTarget==='barrier'){
+  barrier.x=Math.min(130,Math.max(50,Math.round(p.x)));
+  rebuildBarrier();syncControls();
+ }
+ render();
+});
+function endDrag(){dragTarget=null;}
+canvas.addEventListener('pointerup',endDrag);
+canvas.addEventListener('pointercancel',endDrag);
+window.addEventListener('resize',function(){resize();render();renderGraph();});
+
+/* 主迴圈 */
+var statProbe=document.getElementById('stat-probe'),
+    statEnergy=document.getElementById('stat-energy'),
+    statFps=document.getElementById('stat-fps');
+var lastT=0,fpsAcc=0,fpsN=0,fpsT=0,tick=0;
+function loop(t){
+ requestAnimationFrame(loop);
+ if(document.hidden)return;
+ if(lastT){fpsAcc+=1000/Math.max(1,t-lastT);fpsN++;fpsT+=t-lastT;
+  if(fpsT>=500){statFps.textContent=Math.round(fpsAcc/fpsN);fpsAcc=0;fpsN=0;fpsT=0;}}
+ lastT=t;
+ if(!state.paused){
+  step(state.speed);
+  render();renderGraph();
+  if(++tick%10===0){
+   statProbe.textContent=getU(Math.round(probe.x),Math.round(probe.y)).toFixed(2);
+   statEnergy.textContent=energy().toFixed(0);
+  }
+ }
+}
+resize();
+loadPreset('double-source');
+render();renderGraph();
+if(ctx&&typeof requestAnimationFrame==='function')requestAnimationFrame(loop);
+
+window.__app={
+ W:W,H:H,state:state,sources:sources,barrier:barrier,
+ get probe(){return probe;},
+ get u(){return u;},
+ probeHistory:probeHistory,
+ step:step,reset:resetField,loadPreset:loadPreset,
+ energy:energy,regionEnergy:regionEnergy,regionMaxAbs:regionMaxAbs,
+ maxAbs:maxAbs,getU:getU,omega:omega,frequencyHz:frequencyHz,
+ setPaused:setPaused,rebuildBarrier:rebuildBarrier,
+ setSource:function(i,x,y,on){sources[i].x=x;sources[i].y=y;
+  if(on!=null)sources[i].on=on;},
+ setProbe:function(x,y){probe.x=x;probe.y=y;probeHistory.length=0;},
+ setBarrier:function(mode,opts){barrier.mode=mode;
+  if(opts){if(opts.x!=null)barrier.x=opts.x;
+   if(opts.slitWidth!=null)barrier.slitWidth=opts.slitWidth;
+   if(opts.slitSep!=null)barrier.slitSep=opts.slitSep;}
+  rebuildBarrier();},
+ setParams:function(p){
+  if(p.wavelength!=null)state.wavelength=p.wavelength;
+  if(p.amplitude!=null)state.amplitude=p.amplitude;
+  if(p.phaseDeg!=null)state.phaseDeg=p.phaseDeg;
+  if(p.damping!=null)state.damping=p.damping;
+  syncControls();}
+};
+})();
+</script>
+</body>
+</html>
